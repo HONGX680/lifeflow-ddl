@@ -1,0 +1,16 @@
+package com.lifeflow.dao;
+
+import com.lifeflow.model.Reminder;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.LocalDateTime;
+import java.util.List;
+
+public interface ReminderRepository {
+    long insert(Connection connection, Reminder reminder) throws SQLException;
+
+    List<Reminder> findDue(Connection connection, LocalDateTime now) throws SQLException;
+
+    boolean markSent(Connection connection, long id, LocalDateTime sentAt) throws SQLException;
+}

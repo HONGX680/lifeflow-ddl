@@ -1,0 +1,10 @@
+target/
+.idea/
+*.iml
+*.db
+*.sqlite
+*.sqlite3
+data/
+out/
+.DS_Store
+Thumbs.db
