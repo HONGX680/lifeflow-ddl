@@ -19,6 +19,8 @@ import com.lifeflow.model.Task;
 import com.lifeflow.model.TaskPriority;
 import com.lifeflow.model.User;
 import com.lifeflow.model.UserRole;
+import com.lifeflow.notification.NotificationImportService;
+import com.lifeflow.parser.MessageParser;
 import com.lifeflow.service.AuthService;
 import com.lifeflow.service.CourseService;
 import com.lifeflow.service.PasswordHasher;
@@ -39,6 +41,8 @@ public final class DataLayer {
     private final AuthService authService;
     private final CourseService courseService;
     private final TaskService taskService;
+    private final MessageParser messageParser;
+    private final NotificationImportService notificationImportService;
 
     private DataLayer(Path databasePath) {
         database = new Database(databasePath);
@@ -55,6 +59,10 @@ public final class DataLayer {
         courseService = new CourseService(database, courseRepository);
         taskService = new TaskService(
                 database, taskRepository, courseRepository, userRepository);
+        messageParser = new MessageParser();
+        notificationImportService = new NotificationImportService(
+                database, messageRepository, taskRepository, courseRepository,
+                userRepository, messageParser);
     }
 
     public static DataLayer open(Path databasePath) {
@@ -104,6 +112,14 @@ public final class DataLayer {
 
     public TaskService taskService() {
         return taskService;
+    }
+
+    public MessageParser messageParser() {
+        return messageParser;
+    }
+
+    public NotificationImportService notificationImportService() {
+        return notificationImportService;
     }
 
     public void createDemoDataIfEmpty() {
