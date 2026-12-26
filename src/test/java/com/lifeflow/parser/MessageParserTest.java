@@ -1,0 +1,396 @@
+package com.lifeflow.parser;
+
+import com.lifeflow.common.ValidationException;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.List;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
+
+class MessageParserTest {
+
+    private static final LocalDate NOV_11 = LocalDate.of(2026, 11, 11);
+
+    private static MessageParser parser() {
+        return new MessageParser(NOV_11);
+    }
+
+    private static TaskDraft task(String title) {
+        return new TaskDraft(title, null, null);
+    }
+
+    private static TaskDraft task(String title, LocalDate dueOn) {
+        return new TaskDraft(title, dueOn, null);
+    }
+
+    private static TaskDraft task(String title, LocalDate dueOn, LocalTime dueTime) {
+        return new TaskDraft(title, dueOn, dueTime);
+    }
+
+    private static List<TaskDraft> drafts(String message) {
+        return parser().parseMessage(message);
+    }
+
+    private static void assertReviewDraft(String expectedTitle, TaskDraft draft) {
+        assertEquals(expectedTitle, draft.getTitle());
+        assertNull(draft.getDueOn());
+        assertNull(draft.getDueTime());
+        assertTrue(draft.needsReview(), "草稿应带有待核对提示");
+    }
+
+    // ── 快速添加：标题清理与截止时间提取 ─────────────────────────────────────
+
+    static Stream<Arguments> quickEntries() {
+        return Stream.of(
+                arguments("准备项目汇报", task("准备项目汇报")),
+                arguments("核对报名截止日期", task("核对报名截止日期")),
+                arguments("请家长签字", task("家长签字")),
+                arguments("整理这周五的会议纪要", task("整理这周五的会议纪要")),
+                arguments("整理明天后的会议纪要", task("整理明天后的会议纪要")),
+                arguments("支付1,200元", task("支付1,200元")),
+                arguments("交报告 DDL: 2026-12-18",
+                        task("交报告", LocalDate.of(2026, 12, 18))),
+                arguments("提交报告 2026.12.18 18:00",
+                        task("提交报告", LocalDate.of(2026, 12, 18), LocalTime.of(18, 0))),
+                arguments("2026年12月18日17:30前提交实验报告",
+                        task("提交实验报告", LocalDate.of(2026, 12, 18), LocalTime.of(17, 30))),
+                arguments("各位同学请在明天下午五点半前提交报告",
+                        task("提交报告", LocalDate.of(2026, 11, 12), LocalTime.of(17, 30))),
+                arguments("明天下午5点20分前提交报告",
+                        task("提交报告", LocalDate.of(2026, 11, 12), LocalTime.of(17, 20))),
+                arguments("交报告，明晚8点",
+                        task("交报告", LocalDate.of(2026, 11, 12), LocalTime.of(20, 0))),
+                arguments("请于12月20日晚8点前提交报告",
+                        task("提交报告", LocalDate.of(2026, 12, 20), LocalTime.of(20, 0))),
+                arguments("【周末安排】报名表提交：周五 17:30",
+                        task("提交报名表", LocalDate.of(2026, 11, 13), LocalTime.of(17, 30))),
+                arguments("交报告截止到明天",
+                        task("交报告", LocalDate.of(2026, 11, 12))),
+                arguments("提交报告（截止：明天）",
+                        task("提交报告", LocalDate.of(2026, 11, 12))),
+                arguments("下周一交报告",
+                        task("交报告", LocalDate.of(2026, 11, 16))),
+                arguments("12 月 22 日前上传附件",
+                        task("上传附件", LocalDate.of(2026, 12, 22))));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("quickEntries")
+    void quickEntryCleansTheTitleAndExtractsOnlyAnIdentifiableDeadline(
+            String entry, TaskDraft expected) {
+        assertEquals(expected, parser().parseTask(entry));
+    }
+
+    static Stream<Arguments> quickErrors() {
+        return Stream.of(
+                arguments("交表 DDL: 2026-02-29", "截止时间无效"),
+                arguments("明天上午17点交表", "截止时间无效"),
+                arguments("下午5点前交表", "补充截止日期"),
+                arguments("提交截止", "无法识别截止时间"),
+                arguments("提交报告 明天下午5点后", "无法识别截止时间"),
+                arguments("提交报告 明天下午5点左右", "无法识别截止时间"),
+                arguments("提交报告 2026-12-18 17:30:45", "截止时间无效"),
+                arguments("提交报告 2026-12-18 17:30 UTC", "截止时间无效"),
+                arguments("提交报告 2026-12-18 17:30+08:00", "截止时间无效"),
+                arguments("明天下午5点20提交报告", "截止时间无效"),
+                arguments("交报告 DDL: 周五或下周一", "多个可能的截止时间"),
+                arguments("请于12月20日至22日之间提交报告", "多个可能的截止时间"),
+                arguments("请交实验报告，并填写问卷", "消息导入"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("quickErrors")
+    void quickEntryReportsWhenItCannotChooseASingleDeadlineOrTask(
+            String entry, String feedback) {
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> parser().parseTask(entry));
+        assertTrue(error.getMessage().contains(feedback),
+                () -> "期望提示包含「" + feedback + "」，实际为：" + error.getMessage());
+    }
+
+    // ── 通知导入 ────────────────────────────────────────────────────────────
+
+    @Test
+    void noticeExtractsActionsAcrossLinesAndInOneSentence() {
+        List<TaskDraft> tasks = drafts(
+                "各位同学好，下面是本周安排。\n"
+                        + "请提交报名表。\n"
+                        + "截止时间为 2026 年 12 月 20 日下午 6 点。\n"
+                        + "请在 12 月 22 日前上传附件；别忘了打印回执。\n"
+                        + "不要在明天前提交其他附件。报名已结束。\n"
+                        + "地点：教学楼101。谢谢配合！");
+
+        assertEquals(List.of(
+                task("提交报名表", LocalDate.of(2026, 12, 20), LocalTime.of(18, 0)),
+                task("上传附件", LocalDate.of(2026, 12, 22)),
+                task("打印回执")), tasks);
+    }
+
+    @Test
+    void noticeAppliesExplicitlySharedDeadlineToDocumentsInScope() {
+        List<TaskDraft> tasks = drafts(
+                "通知：以下材料请在周五17:30前提交：\n"
+                        + "1. 实验报告\n"
+                        + "2. 原始数据\n"
+                        + "表格下载链接见群文件。\n"
+                        + "另外，请复习第五章。");
+
+        assertEquals(List.of(
+                task("提交实验报告", LocalDate.of(2026, 11, 13), LocalTime.of(17, 30)),
+                task("提交原始数据", LocalDate.of(2026, 11, 13), LocalTime.of(17, 30)),
+                task("复习第五章")), tasks);
+    }
+
+    @Test
+    void noticeAppliesSharedDeadlineAfterAList() {
+        assertEquals(List.of(
+                task("提交报告", LocalDate.of(2026, 11, 13), LocalTime.of(18, 0)),
+                task("填写问卷", LocalDate.of(2026, 11, 13), LocalTime.of(18, 0))),
+                drafts("提交报告；填写问卷。以上事项统一截止时间：周五18:00。"));
+    }
+
+    @Test
+    void noticeIgnoresABareChatTimestampButKeepsALabeledDeadline() {
+        assertEquals(List.of(task("提交实验报告"), task("填写问卷")), drafts(
+                "2026-11-11 10:28\n请提交实验报告。\n请填写问卷。\n"
+                        + "2026-11-11 10:30\n截止时间：明天17:30。"));
+        assertEquals(List.of(task("提交实验报告", LocalDate.of(2026, 11, 12), LocalTime.of(17, 30))),
+                drafts("2026-11-11 10:28\n请提交实验报告。\n截止时间：明天17:30。"));
+        assertEquals(List.of(task("提交实验报告", LocalDate.of(2026, 12, 18), LocalTime.of(17, 30))),
+                drafts("2026-12-18 17:30，提交实验报告。"));
+    }
+
+    @Test
+    void noticeSplitsThreeJoinedActionsAndKeepsLeadingDeadline() {
+        List<TaskDraft> tasks = drafts("请于明天下午五点前提交报告，并上传附件并填写表格。");
+        assertEquals(List.of(
+                task("提交报告", LocalDate.of(2026, 11, 12), LocalTime.of(17, 0)),
+                task("上传附件", LocalDate.of(2026, 11, 12), LocalTime.of(17, 0)),
+                task("填写表格", LocalDate.of(2026, 11, 12), LocalTime.of(17, 0))), tasks);
+    }
+
+    @Test
+    void noticeDoesNotGuessAmbiguousDeadline() {
+        List<TaskDraft> tasks = drafts(
+                "提交实验报告。\n截止：明天或后天。\n周五或下周一提交登记表。提交链接：https://example.test");
+        assertEquals(2, tasks.size());
+        assertReviewDraft("提交实验报告（截止:明天或后天）", tasks.get(0));
+        assertReviewDraft("周五或下周一提交登记表", tasks.get(1));
+    }
+
+    static Stream<Arguments> reviewEntries() {
+        return Stream.of(
+                arguments("提交报告 明天下午5点后"),
+                arguments("2026-12-18 17:30:45前提交报告"),
+                arguments("明天下午5点20提交报告"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("reviewEntries")
+    void noticeKeepsOriginalTextWhenDeadlineNeedsReview(String entry) {
+        List<TaskDraft> tasks = drafts(entry);
+        assertEquals(1, tasks.size());
+        assertReviewDraft(entry, tasks.get(0));
+    }
+
+    @Test
+    void parseDeadlineAcceptsCommonExpressionsAndUsesEndOfDayForDateOnly() {
+        TaskDraft timed = parser().parseDeadline("明天下午5点");
+        assertEquals("", timed.getTitle());
+        assertEquals(LocalDate.of(2026, 11, 12), timed.getDueOn());
+        assertEquals(LocalTime.of(17, 0), timed.getDueTime());
+
+        TaskDraft dateOnly = parser().parseDeadline("2026-12-30");
+        assertEquals(LocalDate.of(2026, 12, 30), dateOnly.getDueOn());
+        assertNull(dateOnly.getDueTime());
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 30, 23, 59), dateOnly.getDueAt());
+
+        assertEquals(LocalDate.of(2026, 11, 13), parser().parseDeadline("周五").getDueOn());
+    }
+
+    @Test
+    void parseDeadlineRejectsMissingDateOrAmbiguity() {
+        ValidationException noDate = assertThrows(ValidationException.class,
+                () -> parser().parseDeadline("下午5点"));
+        assertTrue(noDate.getMessage().contains("补充截止日期"));
+
+        ValidationException ambiguous = assertThrows(ValidationException.class,
+                () -> parser().parseDeadline("明天或后天"));
+        assertTrue(ambiguous.getMessage().contains("多个可能的截止时间"));
+
+        assertThrows(ValidationException.class, () -> parser().parseDeadline("   "));
+    }
+
+    @Test
+    void relativeDateCrossesYearBoundary() {
+        MessageParser provider = new MessageParser(LocalDate.of(2026, 12, 31));
+        assertEquals(task("交表", LocalDate.of(2027, 1, 1), LocalTime.of(8, 0)),
+                provider.parseTask("明天早上八点交表"));
+    }
+
+    @Test
+    void noticeWithoutActionHasNoDrafts() {
+        assertEquals(List.of(), drafts("温馨提示：说明会周五举行。下周一 18:00。\n谢谢。"));
+    }
+
+    // ── 作业公告 ────────────────────────────────────────────────────────────
+
+    static Stream<Arguments> assignmentNotices() {
+        return Stream.of(
+                arguments("同学们，第三次理论课作业已在钉钉群发布，截止时间是12月8号凌晨0点整",
+                        task("第三次理论课作业", LocalDate.of(2026, 12, 8), LocalTime.of(0, 0))),
+                arguments("同学们好！\n第三次理论课作业已经发布到课程群。\n12月8号零点整截止。",
+                        task("第三次理论课作业", LocalDate.of(2026, 12, 8), LocalTime.of(0, 0))),
+                arguments("各位同学好：第三次理论课作业已发布，DDL：12月8日凌晨12点整。",
+                        task("第三次理论课作业", LocalDate.of(2026, 12, 8), LocalTime.of(0, 0))),
+                arguments("实验报告已在班级群发布，截止时间为12月8日晚上8点整",
+                        task("实验报告", LocalDate.of(2026, 12, 8), LocalTime.of(20, 0))),
+                arguments("第三次理论课作业已布置。\n12月8号0点整。\n详见课程群公告。",
+                        task("第三次理论课作业", LocalDate.of(2026, 12, 8), LocalTime.of(0, 0))),
+                arguments("第三次理论课作业已发布", task("第三次理论课作业")),
+                arguments("明天8点整理资料",
+                        task("整理资料", LocalDate.of(2026, 11, 12), LocalTime.of(8, 0))));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("assignmentNotices")
+    void bothParsersRecognizeAssignmentNoticesAndExactHours(
+            String entry, TaskDraft expected) {
+        MessageParser provider = parser();
+        assertEquals(List.of(expected), provider.parseMessage(entry));
+        assertEquals(expected, provider.parseTask(entry));
+    }
+
+    @Test
+    void publishedAssignmentKeepsAnAmbiguousDeadlineForReview() {
+        String entry = "第三次理论课作业已发布，截止时间是12月8号0点整或12月9号0点整";
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> parser().parseTask(entry));
+        assertTrue(error.getMessage().contains("多个可能的截止时间"));
+        List<TaskDraft> tasks = drafts(entry);
+        assertEquals(1, tasks.size());
+        assertReviewDraft("第三次理论课作业（截止时间是12月8号0点整或12月9号0点整）",
+                tasks.get(0));
+    }
+
+    @Test
+    void generalPublicationMetadataDoesNotCreateDrafts() {
+        assertEquals(List.of(), drafts(
+                "同学们，第三次理论课作业的答案已在钉钉群发布，成绩也已经发布。课程通知已在群里发布。"));
+    }
+
+    @Test
+    void multiplePublishedAssignmentsRequireTheNotificationImport() {
+        String entry = "理论课作业已发布，截止时间是12月8日。习题已布置，截止时间是12月9日。";
+        assertEquals(List.of(
+                task("理论课作业", LocalDate.of(2026, 12, 8)),
+                task("习题", LocalDate.of(2026, 12, 9))), drafts(entry));
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> parser().parseTask(entry));
+        assertTrue(error.getMessage().contains("消息导入"));
+    }
+
+    // ── 日程类表达 ──────────────────────────────────────────────────────────
+
+    static Stream<Arguments> scheduledEvents() {
+        LocalDate nov14 = LocalDate.of(2026, 11, 14);
+        return Stream.of(
+                arguments("明天8点 我有pre",
+                        task("pre", nov14, LocalTime.of(8, 0))),
+                arguments("明天8点，我有pre",
+                        task("pre", nov14, LocalTime.of(8, 0))),
+                arguments("我有pre，明天8点",
+                        task("pre", nov14, LocalTime.of(8, 0))),
+                arguments("明天8点\n我有pre",
+                        task("pre", nov14, LocalTime.of(8, 0))),
+                arguments("我明天8点有pre",
+                        task("pre", nov14, LocalTime.of(8, 0))),
+                arguments("明天下午8点我们有课程汇报",
+                        task("课程汇报", nov14, LocalTime.of(20, 0))),
+                arguments("明天８：３０有组会",
+                        task("组会", nov14, LocalTime.of(8, 30))),
+                arguments("2021年11月14日8：00我有pre",
+                        task("pre", LocalDate.of(2021, 11, 14), LocalTime.of(8, 0))),
+                arguments("下下周五九点 毛概pre",
+                        task("毛概pre", LocalDate.of(2026, 11, 27), LocalTime.of(9, 0))),
+                arguments("下下个星期五上午九点半，我有毛概pre",
+                        task("毛概pre", LocalDate.of(2026, 11, 27), LocalTime.of(9, 30))),
+                arguments("下下周五九点前提交报告",
+                        task("提交报告", LocalDate.of(2026, 11, 27), LocalTime.of(9, 0))),
+                arguments("下周五九点 毛概pre",
+                        task("毛概pre", LocalDate.of(2026, 11, 20), LocalTime.of(9, 0))));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("scheduledEvents")
+    void bothParsersNormalizeScheduledEvents(String entry, TaskDraft expected) {
+        MessageParser provider = new MessageParser(LocalDate.of(2026, 11, 13));
+        assertEquals(List.of(expected), provider.parseMessage(entry));
+        assertEquals(expected, provider.parseTask(entry));
+    }
+
+    @Test
+    void noticeDoesNotApplyTheEventTimeToTheNextTask() {
+        assertEquals(List.of(
+                task("pre", LocalDate.of(2026, 11, 12), LocalTime.of(8, 0)),
+                task("提交报告")),
+                drafts("明天8点，我有pre。请提交报告。"));
+        assertEquals(List.of(), drafts("明天8点我没有pre。明天9点有通知。"));
+        assertEquals(List.of(task("提交报告")), drafts("明天8点，我没有pre。请提交报告。"));
+        assertEquals(task("整理明天组会"), parser().parseTask("整理明天组会"));
+        assertEquals(task("整理下下周五的会议纪要"),
+                parser().parseTask("整理下下周五的会议纪要"));
+    }
+
+    @Test
+    void twoScheduledEventsRequireTheNotificationImport() {
+        String entry = "明天8点我有pre，后天10点我有答辩";
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> parser().parseTask(entry));
+        assertTrue(error.getMessage().contains("消息导入"));
+        assertEquals(List.of(
+                task("pre", LocalDate.of(2026, 11, 12), LocalTime.of(8, 0)),
+                task("答辩", LocalDate.of(2026, 11, 13), LocalTime.of(10, 0))), drafts(entry));
+    }
+
+    @ParameterizedTest
+    @MethodSource("alternativeEventTimes")
+    void alternativeEventTimesRequireConfirmation(String entry) {
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> parser().parseTask(entry));
+        assertTrue(error.getMessage().contains("多个可能的截止时间"));
+        List<TaskDraft> tasks = drafts(entry);
+        assertEquals(1, tasks.size());
+        assertReviewDraft(entry, tasks.get(0));
+    }
+
+    static Stream<String> alternativeEventTimes() {
+        return Stream.of("明天8点或9点我有pre", "我明天8点到9点有pre");
+    }
+
+    @ParameterizedTest
+    @MethodSource("incompleteEventTimes")
+    void incompleteEventTimeIsNotSilentlyShortened(String entry) {
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> parser().parseTask(entry));
+        assertTrue(error.getMessage().contains("截止时间无效"));
+        List<TaskDraft> tasks = drafts(entry);
+        assertEquals(1, tasks.size());
+        assertReviewDraft(entry, tasks.get(0));
+    }
+
+    static Stream<String> incompleteEventTimes() {
+        return Stream.of("明天8点30我有pre", "我明天8点30有pre");
+    }
+}
