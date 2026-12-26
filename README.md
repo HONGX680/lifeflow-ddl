@@ -275,9 +275,9 @@ feature/deadline-parser      日期与通知解析
 feature/reminder-statistics  提醒、统计和导出
 ```
 
-最终交付前的全部任务以及交付后的返工安排统一记录在
-[最终交付任务清单](docs/final-delivery-tasks.md)。每项任务都包含负责人、验收标准和状态；
-成员通过独立分支和 Pull Request 完成，任务对应的 PR 合并后再更新为“已完成”。
+下一次由组员提交一份完整、基本可交付的项目版本，再由负责人统一验收。最终提交要求、
+验收问题及后续返工记录统一写在
+[最终提交与返工说明](docs/final-submission.md)中。
 
 每个功能分支合并前至少运行：
 
