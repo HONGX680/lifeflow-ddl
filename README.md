@@ -275,6 +275,10 @@ feature/deadline-parser      日期与通知解析
 feature/reminder-statistics  提醒、统计和导出
 ```
 
+第一阶段的返工、优化以及第二阶段新增任务见
+[第二阶段任务清单](docs/phase2-backlog.md)。每项任务都包含负责人、验收标准和状态；
+成员通过独立分支和 Pull Request 完成，任务对应的 PR 合并后再更新为“已完成”。
+
 每个功能分支合并前至少运行：
 
 ```bat
