@@ -8,11 +8,14 @@ import com.lifeflow.model.TaskPriority;
 import com.lifeflow.model.TaskStatus;
 import com.lifeflow.model.User;
 import com.lifeflow.model.UserRole;
+import com.lifeflow.reminder.DueReminder;
+import com.lifeflow.statistics.TaskStatistics;
 
 import javax.swing.AbstractAction;
 import javax.swing.BorderFactory;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
+import javax.swing.JFileChooser;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
@@ -25,6 +28,8 @@ import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -39,6 +44,8 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.File;
+import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -48,9 +55,12 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * 主窗口：任务列表、筛选、统计概览以及任务/课程操作。
+ * 主窗口：任务列表、筛选、统计概览、提醒、导出以及任务/课程操作。
  */
 public final class MainFrame extends JFrame {
+    private static final int REMINDER_INTERVAL_MILLIS = 30_000;
+    private static final int REMINDER_INITIAL_DELAY_MILLIS = 3_000;
+
     private final DataLayer layer;
     private final User currentUser;
 
@@ -90,6 +100,9 @@ public final class MainFrame extends JFrame {
     private final AppButton deleteButton = new AppButton("删除", AppButton.Style.DANGER);
     private final AppButton courseButton = new AppButton("管理课程", AppButton.Style.SECONDARY);
     private final AppButton refreshButton = new AppButton("刷新", AppButton.Style.GHOST);
+    private final AppButton reminderButton = new AppButton("提醒", AppButton.Style.SECONDARY);
+    private final AppButton statisticsButton = new AppButton("统计", AppButton.Style.GHOST);
+    private final AppButton exportButton = new AppButton("导出", AppButton.Style.GHOST);
 
     private final JPanel tableCards = new JPanel(new CardLayout());
     private final JTextArea descriptionArea = new JTextArea(2, 20);
@@ -99,6 +112,9 @@ public final class MainFrame extends JFrame {
     private final Map<Long, String> courseLabels = new HashMap<Long, String>();
     private final Map<Long, String> userLabels = new HashMap<Long, String>();
     private final List<Task> allTasks = new ArrayList<Task>();
+    private final List<Task> visibleTasks = new ArrayList<Task>();
+    private final Timer reminderTimer =
+            new Timer(REMINDER_INTERVAL_MILLIS, event -> checkDueReminders());
 
     private boolean updatingFilters;
 
@@ -116,6 +132,8 @@ public final class MainFrame extends JFrame {
         setContentPane(createRoot());
         installShortcuts();
         loadData(null);
+        reminderTimer.setInitialDelay(REMINDER_INITIAL_DELAY_MILLIS);
+        reminderTimer.start();
     }
 
     private void initFilters() {
@@ -177,6 +195,11 @@ public final class MainFrame extends JFrame {
         deleteButton.setToolTipText("删除选中任务（Delete）");
         courseButton.setToolTipText("新增、启用或停用课程");
         refreshButton.setToolTipText("重新加载数据（F5）");
+        reminderButton.setToolTipText("查看或设置选中任务的提醒");
+        statisticsButton.setToolTipText("查看全部任务统计");
+        exportButton.setToolTipText("将当前筛选结果导出为 CSV");
+        reminderButton.setEnabled(false);
+        exportButton.setEnabled(false);
 
         newButton.addActionListener(event -> createTask());
         editButton.addActionListener(event -> editSelectedTask());
@@ -185,6 +208,9 @@ public final class MainFrame extends JFrame {
         deleteButton.addActionListener(event -> deleteSelectedTask());
         courseButton.addActionListener(event -> manageCourses());
         refreshButton.addActionListener(event -> reloadWithSelection());
+        reminderButton.addActionListener(event -> manageReminder());
+        statisticsButton.addActionListener(event -> showStatistics());
+        exportButton.addActionListener(event -> exportVisibleTasks());
     }
 
     private JPanel createRoot() {
@@ -296,10 +322,13 @@ public final class MainFrame extends JFrame {
         left.add(editButton);
         left.add(completeButton);
         left.add(reopenButton);
+        left.add(reminderButton);
         left.add(deleteButton);
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         right.setOpaque(false);
+        right.add(statisticsButton);
+        right.add(exportButton);
         right.add(courseButton);
         right.add(refreshButton);
 
@@ -530,24 +559,11 @@ public final class MainFrame extends JFrame {
     }
 
     private void updateSummary() {
-        int pending = 0;
-        int completed = 0;
-        int overdue = 0;
-        LocalDateTime now = LocalDateTime.now();
-        for (Task task : allTasks) {
-            if (task.getStatus() == TaskStatus.COMPLETED) {
-                completed++;
-            } else {
-                pending++;
-            }
-            if (UiSupport.isOverdue(task, now)) {
-                overdue++;
-            }
-        }
-        totalValue.setText(String.valueOf(allTasks.size()));
-        pendingValue.setText(String.valueOf(pending));
-        completedValue.setText(String.valueOf(completed));
-        overdueValue.setText(String.valueOf(overdue));
+        TaskStatistics statistics = layer.statisticsService().snapshot(LocalDateTime.now());
+        totalValue.setText(String.valueOf(statistics.getTotal()));
+        pendingValue.setText(String.valueOf(statistics.getPending()));
+        completedValue.setText(String.valueOf(statistics.getCompleted()));
+        overdueValue.setText(String.valueOf(statistics.getOverdue()));
     }
 
     private void applyFilters(Long selectTaskId) {
@@ -556,6 +572,9 @@ public final class MainFrame extends JFrame {
         Long assigneeId = selectedValue(assigneeFilter);
         List<Task> visible = UiSupport.filterTasks(
                 allTasks, searchField.getText(), status, courseId, assigneeId);
+        visibleTasks.clear();
+        visibleTasks.addAll(visible);
+        exportButton.setEnabled(!visible.isEmpty());
         tableModel.setTasks(visible, courseLabels, userLabels);
 
         CardLayout layout = (CardLayout) tableCards.getLayout();
@@ -590,6 +609,7 @@ public final class MainFrame extends JFrame {
         boolean hasSelection = task != null;
         editButton.setEnabled(hasSelection);
         deleteButton.setEnabled(hasSelection);
+        reminderButton.setEnabled(hasSelection);
         completeButton.setEnabled(hasSelection && task.getStatus() == TaskStatus.PENDING);
         reopenButton.setEnabled(hasSelection && task.getStatus() == TaskStatus.COMPLETED);
 
@@ -698,9 +718,101 @@ public final class MainFrame extends JFrame {
         }
     }
 
+    private void manageReminder() {
+        Task task = selectedTask();
+        if (task == null) {
+            return;
+        }
+        try {
+            ReminderDialog.show(this, layer, task);
+        } catch (RuntimeException exception) {
+            alert("提醒", "无法打开提醒窗口：" + exception.getMessage());
+        }
+    }
+
+    private void showStatistics() {
+        try {
+            StatisticsDialog.show(this, layer);
+        } catch (RuntimeException exception) {
+            alert("统计", "无法打开统计窗口：" + exception.getMessage());
+        }
+    }
+
+    private void exportVisibleTasks() {
+        if (visibleTasks.isEmpty()) {
+            alert("导出", "当前没有可导出的任务");
+            return;
+        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setDialogTitle("导出当前任务列表");
+        chooser.setAcceptAllFileFilterUsed(false);
+        chooser.setFileFilter(new FileNameExtensionFilter("CSV 文件 (*.csv)", "csv"));
+        chooser.setSelectedFile(new File("lifeflow-tasks.csv"));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        File selected = chooser.getSelectedFile();
+        File target = UiSupport.withCsvExtension(selected);
+        if (target == null) {
+            return;
+        }
+        if (!target.equals(selected) && target.exists()) {
+            int choice = JOptionPane.showConfirmDialog(this,
+                    "文件已存在：\n" + target.getAbsolutePath() + "\n是否覆盖？",
+                    "确认覆盖", JOptionPane.YES_NO_OPTION);
+            if (choice != JOptionPane.YES_OPTION) {
+                return;
+            }
+        }
+        try {
+            ServiceResult<Path> result = layer.exportService()
+                    .exportTasks(target.toPath(), new ArrayList<Task>(visibleTasks));
+            if (!result.isOk()) {
+                alert("导出失败", result.getMessage());
+                return;
+            }
+            JOptionPane.showMessageDialog(this,
+                    "已导出 " + visibleTasks.size() + " 项任务到：\n" + target.getAbsolutePath(),
+                    "导出完成", JOptionPane.INFORMATION_MESSAGE);
+        } catch (RuntimeException exception) {
+            alert("导出失败", exception.getMessage());
+        }
+    }
+
+    private void checkDueReminders() {
+        try {
+            List<DueReminder> dueReminders =
+                    layer.reminderService().claimDue(LocalDateTime.now());
+            if (dueReminders.isEmpty()) {
+                return;
+            }
+            StringBuilder message = new StringBuilder("以下任务到了提醒时间：\n\n");
+            for (DueReminder item : dueReminders) {
+                Task task = item.getTask();
+                message.append("· ").append(task == null ? "任务" : task.getTitle());
+                if (task != null && task.getDueAt() != null) {
+                    message.append("（截止 ")
+                            .append(UiSupport.formatDateTime(task.getDueAt()))
+                            .append("）");
+                }
+                message.append('\n');
+            }
+            JOptionPane.showMessageDialog(this, message.toString(), "任务提醒",
+                    JOptionPane.INFORMATION_MESSAGE);
+        } catch (RuntimeException exception) {
+            statusLabel.setToolTipText("提醒检查失败：" + exception.getMessage());
+        }
+    }
+
     private void logout() {
         dispose();
         LoginFrame.open(layer);
+    }
+
+    @Override
+    public void dispose() {
+        reminderTimer.stop();
+        super.dispose();
     }
 
     private void alert(String title, String message) {
