@@ -5,6 +5,7 @@ import com.lifeflow.model.TaskPriority;
 import com.lifeflow.model.TaskStatus;
 import org.junit.jupiter.api.Test;
 
+import java.io.File;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
@@ -29,6 +30,23 @@ class UiSupportTest {
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> UiSupport.parseDeadline("2026/12/30"));
         assertTrue(error.getMessage().contains("yyyy-MM-dd HH:mm"));
+    }
+
+    @Test
+    void formatsReminderStatusesPercentagesAndCsvExtensions() {
+        assertEquals("待发送", UiSupport.reminderStatusLabel("pending"));
+        assertEquals("已发送", UiSupport.reminderStatusLabel("sent"));
+        assertEquals("已取消", UiSupport.reminderStatusLabel("cancelled"));
+        assertEquals("other", UiSupport.reminderStatusLabel("other"));
+        assertEquals("—", UiSupport.reminderStatusLabel(null));
+        assertEquals("消息导入", UiSupport.sourceLabel("text_import"));
+        assertEquals("12.5%", UiSupport.formatPercent(12.5));
+
+        assertEquals(new File("tasks.csv"), UiSupport.withCsvExtension(new File("tasks")));
+        assertEquals(new File("tasks.CSV"), UiSupport.withCsvExtension(new File("tasks.CSV")));
+        assertEquals(new File("out/tasks.csv"),
+                UiSupport.withCsvExtension(new File("out/tasks")));
+        assertNull(UiSupport.withCsvExtension(null));
     }
 
     @Test

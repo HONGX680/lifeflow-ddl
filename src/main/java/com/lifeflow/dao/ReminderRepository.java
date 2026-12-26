@@ -12,5 +12,9 @@ public interface ReminderRepository {
 
     List<Reminder> findDue(Connection connection, LocalDateTime now) throws SQLException;
 
+    List<Reminder> findByTask(Connection connection, long taskId) throws SQLException;
+
     boolean markSent(Connection connection, long id, LocalDateTime sentAt) throws SQLException;
+
+    boolean markCancelled(Connection connection, long id) throws SQLException;
 }

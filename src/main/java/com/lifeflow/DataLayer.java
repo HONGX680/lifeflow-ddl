@@ -13,6 +13,7 @@ import com.lifeflow.dao.ReminderRepository;
 import com.lifeflow.dao.TaskRepository;
 import com.lifeflow.dao.UserRepository;
 import com.lifeflow.database.Database;
+import com.lifeflow.export.ExportService;
 import com.lifeflow.model.Course;
 import com.lifeflow.model.Reminder;
 import com.lifeflow.model.Task;
@@ -21,10 +22,12 @@ import com.lifeflow.model.User;
 import com.lifeflow.model.UserRole;
 import com.lifeflow.notification.NotificationImportService;
 import com.lifeflow.parser.MessageParser;
+import com.lifeflow.reminder.ReminderService;
 import com.lifeflow.service.AuthService;
 import com.lifeflow.service.CourseService;
 import com.lifeflow.service.PasswordHasher;
 import com.lifeflow.service.TaskService;
+import com.lifeflow.statistics.StatisticsService;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -43,6 +46,9 @@ public final class DataLayer {
     private final TaskService taskService;
     private final MessageParser messageParser;
     private final NotificationImportService notificationImportService;
+    private final ReminderService reminderService;
+    private final StatisticsService statisticsService;
+    private final ExportService exportService;
 
     private DataLayer(Path databasePath) {
         database = new Database(databasePath);
@@ -63,6 +69,9 @@ public final class DataLayer {
         notificationImportService = new NotificationImportService(
                 database, messageRepository, taskRepository, courseRepository,
                 userRepository, messageParser);
+        reminderService = new ReminderService(database, reminderRepository, taskRepository);
+        statisticsService = new StatisticsService(database, taskRepository);
+        exportService = new ExportService(courseService, authService, statisticsService);
     }
 
     public static DataLayer open(Path databasePath) {
@@ -120,6 +129,18 @@ public final class DataLayer {
 
     public NotificationImportService notificationImportService() {
         return notificationImportService;
+    }
+
+    public ReminderService reminderService() {
+        return reminderService;
+    }
+
+    public StatisticsService statisticsService() {
+        return statisticsService;
+    }
+
+    public ExportService exportService() {
+        return exportService;
     }
 
     public void createDemoDataIfEmpty() {

@@ -4,6 +4,7 @@ import com.lifeflow.model.Task;
 import com.lifeflow.model.TaskPriority;
 import com.lifeflow.model.TaskStatus;
 
+import java.io.File;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -65,9 +66,39 @@ public final class UiSupport {
         return switch (sourceType) {
             case "manual" -> "手动";
             case "demo" -> "演示";
-            case "message" -> "消息导入";
+            case "message", "text_import" -> "消息导入";
             default -> sourceType;
         };
+    }
+
+    public static String reminderStatusLabel(String status) {
+        if (status == null || status.isBlank()) {
+            return "—";
+        }
+        return switch (status) {
+            case "pending" -> "待发送";
+            case "sent" -> "已发送";
+            case "cancelled" -> "已取消";
+            default -> status;
+        };
+    }
+
+    public static String formatPercent(double value) {
+        return String.format(Locale.ROOT, "%.1f%%", value);
+    }
+
+    /**
+     * 保存对话框里用户可能没有写扩展名，统一补成 .csv。
+     */
+    public static File withCsvExtension(File file) {
+        if (file == null) {
+            return null;
+        }
+        String name = file.getName();
+        if (name.toLowerCase(Locale.ROOT).endsWith(".csv")) {
+            return file;
+        }
+        return new File(file.getParentFile(), name + ".csv");
     }
 
     public static boolean isOverdue(Task task, LocalDateTime now) {

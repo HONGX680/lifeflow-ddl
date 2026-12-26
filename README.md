@@ -2,7 +2,7 @@
 
 LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管理系统。
 
-当前仓库已完成项目基础工程、成员 1 的数据层、成员 2 的 Swing 桌面界面，以及成员 3 的解析与消息导入模块；提醒、统计与打包模块可直接在现有接口上继续开发。
+当前仓库已完成项目基础工程、成员 1 的数据层、成员 2 的 Swing 桌面界面、成员 3 的解析与消息导入，以及成员 4 的提醒、统计与导出模块。
 
 ## 技术栈
 
@@ -40,11 +40,16 @@ LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管�
   - 课程新增、启用和停用。
   - 全部任务、待完成、已完成、已逾期统计卡片。
   - 双击编辑、Enter 编辑、Delete 删除、Ctrl+N 新建、F5 刷新等快捷键。
-  - 四组界面逻辑单元测试。
+  - 界面逻辑单元测试。
 - 中文日期/时刻解析：支持 ISO 日期、中文年月日、今天/明天/后天、周/星期/礼拜、HH:mm、X 点半、上午/下午/晚上等表达。
 - 通知拆分与任务草稿：支持多条任务、共享截止时间、列表和分段，并给歧义内容附上核对提示。
 - 通知内容 SHA-256 去重与消息导入：在一个事务中写入来源消息和任务，跳过重复任务，支持课程、负责人和优先级默认值。
-- 数据层、界面逻辑、解析器和消息导入的自动化测试。
+- 成员 4 的提醒、统计与导出：
+  - 提醒创建、查询、取消和到期认领；已完成任务的到期提醒自动取消。
+  - 主界面“提醒”入口，以及 30 秒轮询并在到期时弹出通知。
+  - 统计概览：全部/待完成/已完成/已逾期/今日到期/7天内到期/完成率/未设置截止，并可按状态、优先级、课程和负责人查看明细。
+  - 主界面“统计”和“导出”入口；任务列表和统计快照可导出为带 BOM 的 UTF-8 CSV。
+- 数据层、界面逻辑、解析器、消息导入、提醒、统计和导出的自动化测试。
 
 ## 开发环境
 
@@ -65,7 +70,7 @@ Linux 或 macOS：
 预期结果：
 
 ```text
-Tests run: 95, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 105, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -160,6 +165,38 @@ ServiceResult<ImportResult> imported =
 - 导入任务的 `source_type` 取自 `ImportOptions` 的 `MessageSource`，默认是 `text_import`。
 - 课程、负责人可以留空；留空时不关联，指定时会在事务中校验存在性。
 
+## 成员 4 模块：提醒、统计与导出
+
+`DataLayer` 已经装配了提醒、统计和导出服务：
+
+```java
+ReminderService reminders = layer.reminderService();
+ServiceResult<Reminder> created = reminders.createReminder(
+        taskId, LocalDateTime.of(2026, 12, 30, 16, 0));
+List<Reminder> remindersForTask = reminders.listReminders(taskId);
+reminders.cancelReminder(created.getValue().getId());
+List<DueReminder> due = reminders.claimDue(LocalDateTime.now());
+
+TaskStatistics statistics = layer.statisticsService().snapshot();
+layer.exportService().exportTasks(
+        Path.of("lifeflow-tasks.csv"), layer.taskService().listTasks());
+layer.exportService().exportStatistics(
+        Path.of("lifeflow-statistics.csv"), statistics);
+```
+
+主界面上的三个入口：
+
+- 选中任务后点击“提醒”，可以查看、新增或取消该任务的提醒。主窗口打开 3 秒后以及之后每 30 秒检查一次到期提醒；只对未完成任务的到期提醒弹窗，已完成任务的到期提醒会被自动取消。
+- 点击“统计”打开统计概览，展示全部、待完成、已完成、已逾期、今日到期、7 天内到期、完成率和未设置截止时间，并列出按状态、优先级、课程、负责人的明细。
+- 点击“导出”把主界面当前筛选结果导出为任务 CSV；“统计”窗口中的“导出统计 CSV”导出当前统计快照。
+
+提醒与导出约束：
+
+- 提醒只能设置在待完成任务上，同一任务同一时间不能重复设置。
+- 导出任务 CSV 包含任务 ID、标题、描述、课程、负责人、截止时间、优先级、状态、来源、创建时间和完成时间。
+- CSV 使用 UTF-8 编码并带 BOM，字段内的逗号、引号和换行会按 CSV 规则转义。
+- 导出仅写入用户选择的文件，不会修改数据库。
+
 ## 演示数据
 
 管理员：
@@ -189,13 +226,17 @@ src/main/java/com/lifeflow/
   model/        实体与枚举
   database/     SQLite 连接、初始化和事务
   dao/          Repository 接口与 JDBC 实现
+  export/       任务与统计 CSV 导出
   parser/       任务草稿模型与中文日期/通知解析
   notification/ 消息哈希与通知导入服务
+  reminder/     提醒服务与到期认领
+  statistics/   任务统计快照
   service/      登录、课程和任务业务服务
-  ui/           Swing 界面、登录、任务表单、课程管理
+  ui/           Swing 界面、登录、任务表单、课程管理、提醒与统计
   DataLayer.java 模块装配入口
 src/test/java/com/lifeflow/
   MemberOneIntegrationTest.java
+  MemberFourIntegrationTest.java
   ui/UiSupportTest.java
   MemberThreeIntegrationTest.java
   notification/MessageHashTest.java
@@ -210,6 +251,8 @@ src/test/java/com/lifeflow/
 | ![登录](docs/screenshots/login.png) | ![主界面](docs/screenshots/main.png) |
 | **新建任务** | **课程管理** |
 | ![新建任务](docs/screenshots/task-dialog.png) | ![课程管理](docs/screenshots/course-dialog.png) |
+| **统计概览** | **任务提醒** |
+| ![统计概览](docs/screenshots/statistics.png) | ![任务提醒](docs/screenshots/reminder.png) |
 
 ## 模块边界
 
@@ -219,7 +262,7 @@ src/test/java/com/lifeflow/
 
 - 成员 2 已完成基于 Service 接口的 Swing 页面，源码位于 `ui/`。
 - 成员 3 已完成 `parser/` 和 `notification/` 的解析与消息导入。
-- 成员 4 在 `reminder/`、`statistics/`、`export/` 中实现提醒、统计和导出。
+- 成员 4 已完成 `reminder/`、`statistics/`、`export/` 的提醒、统计和导出。
 
 修改数据库字段时，应先更新 `db/schema.sql`、模型、Repository 和测试。
 
