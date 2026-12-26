@@ -2,7 +2,7 @@
 
 LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管理系统。
 
-当前仓库已完成项目基础工程和成员 1 的数据层，后续界面、日期解析、提醒、统计与打包模块可直接在现有接口上开发。
+当前仓库已完成项目基础工程、成员 1 的数据层和成员 2 的 Swing 桌面界面，后续日期解析、提醒、统计与打包模块可直接在现有接口上开发。
 
 ## 技术栈
 
@@ -33,6 +33,15 @@ LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管�
 - 提醒到期查询和发送状态更新。
 - 演示用户、课程、任务和提醒初始化。
 - 四组数据层集成测试。
+- 成员 2 的 Swing 桌面界面：
+  - 登录与退出登录。
+  - 任务列表、状态/课程/负责人筛选和关键词搜索。
+  - 新建、编辑、完成、恢复和删除任务。
+  - 截止时间解析与校验，支持“明天 17:00”快捷填充。
+  - 课程新增、启用和停用。
+  - 全部任务、待完成、已完成、已逾期统计卡片。
+  - 双击编辑、Enter 编辑、Delete 删除、Ctrl+N 新建、F5 刷新等快捷键。
+  - 四组界面逻辑单元测试。
 
 ## 开发环境
 
@@ -53,9 +62,25 @@ Linux 或 macOS：
 预期结果：
 
 ```text
-Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
+
+启动 Swing 桌面界面：
+
+```bat
+mvnw.cmd compile exec:java
+```
+
+Linux 或 macOS：
+
+```bash
+./mvnw compile exec:java
+```
+
+程序启动后会自动初始化演示数据。使用 `demo-admin / Admin123` 或
+`demo-member / Member123` 登录。界面固定使用 100% Swing 缩放，避免 Windows
+高 DPI 环境下窗口内容被二次放大。
 
 ## 数据库
 
@@ -112,24 +137,33 @@ List<Task> tasks = layer.taskService().listTasks();
 ```text
 db/
   schema.sql
+docs/screenshots/  界面预览截图
 src/main/java/com/lifeflow/
   common/       业务异常和泛型结果
   model/        实体与枚举
   database/     SQLite 连接、初始化和事务
   dao/          Repository 接口与 JDBC 实现
   service/      登录、课程和任务业务服务
+  ui/           Swing 界面、登录、任务表单、课程管理
   DataLayer.java 模块装配入口
 src/test/java/com/lifeflow/
   MemberOneIntegrationTest.java
+  ui/UiSupportTest.java
 ```
 
-## 成员 1 模块边界
+## 界面预览
+
+| 登录 | 主界面 |
+| --- | --- |
+| ![登录](docs/screenshots/login.png) | ![主界面](docs/screenshots/main.png) |
+| **新建任务** | **课程管理** |
+| ![新建任务](docs/screenshots/task-dialog.png) | ![课程管理](docs/screenshots/course-dialog.png) |
+
+## 模块边界
 
 成员 1 负责数据库、模型、DAO、登录和任务持久化。
 
-其他成员：
-
-- 成员 2 在 Service 接口上实现 Swing 页面。
+- 成员 2 已完成基于 Service 接口的 Swing 页面，源码位于 `ui/`。
 - 成员 3 在 `parser/` 和 `notification/` 中实现解析与消息导入。
 - 成员 4 在 `reminder/`、`statistics/`、`export/` 中实现提醒、统计和导出。
 
