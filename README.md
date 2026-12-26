@@ -2,7 +2,7 @@
 
 LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管理系统。
 
-当前仓库已完成项目基础工程、成员 1 的数据层，以及成员 3 的解析与消息导入模块；界面、提醒、统计与打包模块可直接在现有接口上继续开发。
+当前仓库已完成项目基础工程、成员 1 的数据层、成员 2 的 Swing 桌面界面，以及成员 3 的解析与消息导入模块；提醒、统计与打包模块可直接在现有接口上继续开发。
 
 ## 技术栈
 
@@ -32,10 +32,19 @@ LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管�
 - 通知内容哈希查询。
 - 提醒到期查询和发送状态更新。
 - 演示用户、课程、任务和提醒初始化。
+- 成员 2 的 Swing 桌面界面：
+  - 登录与退出登录。
+  - 任务列表、状态/课程/负责人筛选和关键词搜索。
+  - 新建、编辑、完成、恢复和删除任务。
+  - 截止时间解析与校验，支持“明天 17:00”快捷填充。
+  - 课程新增、启用和停用。
+  - 全部任务、待完成、已完成、已逾期统计卡片。
+  - 双击编辑、Enter 编辑、Delete 删除、Ctrl+N 新建、F5 刷新等快捷键。
+  - 四组界面逻辑单元测试。
 - 中文日期/时刻解析：支持 ISO 日期、中文年月日、今天/明天/后天、周/星期/礼拜、HH:mm、X 点半、上午/下午/晚上等表达。
 - 通知拆分与任务草稿：支持多条任务、共享截止时间、列表和分段，并给歧义内容附上核对提示。
 - 通知内容 SHA-256 去重与消息导入：在一个事务中写入来源消息和任务，跳过重复任务，支持课程、负责人和优先级默认值。
-- 数据层集成测试、解析器测试和消息导入测试，共 91 个测试用例。
+- 数据层、界面逻辑、解析器和消息导入的自动化测试。
 
 ## 开发环境
 
@@ -56,9 +65,25 @@ Linux 或 macOS：
 预期结果：
 
 ```text
-Tests run: 91, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 95, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
+
+启动 Swing 桌面界面：
+
+```bat
+mvnw.cmd compile exec:java
+```
+
+Linux 或 macOS：
+
+```bash
+./mvnw compile exec:java
+```
+
+程序启动后会自动初始化演示数据。使用 `demo-admin / Admin123` 或
+`demo-member / Member123` 登录。界面固定使用 100% Swing 缩放，避免 Windows
+高 DPI 环境下窗口内容被二次放大。
 
 ## 数据库
 
@@ -158,6 +183,7 @@ ServiceResult<ImportResult> imported =
 ```text
 db/
   schema.sql
+docs/screenshots/  界面预览截图
 src/main/java/com/lifeflow/
   common/       业务异常和泛型结果
   model/        实体与枚举
@@ -166,22 +192,32 @@ src/main/java/com/lifeflow/
   parser/       任务草稿模型与中文日期/通知解析
   notification/ 消息哈希与通知导入服务
   service/      登录、课程和任务业务服务
+  ui/           Swing 界面、登录、任务表单、课程管理
   DataLayer.java 模块装配入口
 src/test/java/com/lifeflow/
   MemberOneIntegrationTest.java
+  ui/UiSupportTest.java
   MemberThreeIntegrationTest.java
   notification/MessageHashTest.java
   parser/MessageParserTest.java
   parser/TaskDraftTest.java
 ```
 
-## 成员 1 模块边界
+## 界面预览
+
+| 登录 | 主界面 |
+| --- | --- |
+| ![登录](docs/screenshots/login.png) | ![主界面](docs/screenshots/main.png) |
+| **新建任务** | **课程管理** |
+| ![新建任务](docs/screenshots/task-dialog.png) | ![课程管理](docs/screenshots/course-dialog.png) |
+
+## 模块边界
 
 成员 1 负责数据库、模型、DAO、登录和任务持久化。
 
 其他成员：
 
-- 成员 2 在 Service 接口上实现 Swing 页面。
+- 成员 2 已完成基于 Service 接口的 Swing 页面，源码位于 `ui/`。
 - 成员 3 已完成 `parser/` 和 `notification/` 的解析与消息导入。
 - 成员 4 在 `reminder/`、`statistics/`、`export/` 中实现提醒、统计和导出。
 
