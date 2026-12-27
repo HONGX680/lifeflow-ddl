@@ -8,6 +8,7 @@ import com.lifeflow.model.TaskPriority;
 import com.lifeflow.model.TaskStatus;
 import com.lifeflow.model.User;
 import com.lifeflow.model.UserRole;
+import com.lifeflow.notification.ImportResult;
 import com.lifeflow.reminder.DueReminder;
 import com.lifeflow.statistics.TaskStatistics;
 
@@ -94,6 +95,7 @@ public final class MainFrame extends JFrame {
     private final JLabel overdueValue = UiTheme.label("0", Font.BOLD, 26, UiTheme.DANGER);
 
     private final AppButton newButton = new AppButton("新建任务", AppButton.Style.PRIMARY);
+    private final AppButton importButton = new AppButton("导入通知", AppButton.Style.SECONDARY);
     private final AppButton editButton = new AppButton("编辑", AppButton.Style.SECONDARY);
     private final AppButton completeButton = new AppButton("完成任务", AppButton.Style.SECONDARY);
     private final AppButton reopenButton = new AppButton("恢复", AppButton.Style.SECONDARY);
@@ -189,6 +191,7 @@ public final class MainFrame extends JFrame {
 
     private void initActions() {
         newButton.setToolTipText("新建任务（Ctrl+N）");
+        importButton.setToolTipText("粘贴通知并批量导入任务（Ctrl+I）");
         editButton.setToolTipText("编辑选中任务（Enter 或双击）");
         completeButton.setToolTipText("将选中任务标记为已完成");
         reopenButton.setToolTipText("将选中任务恢复为待完成");
@@ -202,6 +205,7 @@ public final class MainFrame extends JFrame {
         exportButton.setEnabled(false);
 
         newButton.addActionListener(event -> createTask());
+        importButton.addActionListener(event -> importNotifications());
         editButton.addActionListener(event -> editSelectedTask());
         completeButton.addActionListener(event -> changeStatus(TaskStatus.COMPLETED));
         reopenButton.addActionListener(event -> changeStatus(TaskStatus.PENDING));
@@ -319,6 +323,7 @@ public final class MainFrame extends JFrame {
         left.setOpaque(false);
         left.add(UiTheme.label("任务列表", Font.BOLD, 15, UiTheme.TEXT));
         left.add(newButton);
+        left.add(importButton);
         left.add(editButton);
         left.add(completeButton);
         left.add(reopenButton);
@@ -453,6 +458,8 @@ public final class MainFrame extends JFrame {
         JComponent rootPane = getRootPane();
         bindShortcut(rootPane, KeyStroke.getKeyStroke(KeyEvent.VK_N, InputEvent.CTRL_DOWN_MASK),
                 "newTask", this::createTask);
+        bindShortcut(rootPane, KeyStroke.getKeyStroke(KeyEvent.VK_I, InputEvent.CTRL_DOWN_MASK),
+                "importNotifications", this::importNotifications);
         bindShortcut(rootPane, KeyStroke.getKeyStroke(KeyEvent.VK_F5, 0),
                 "refresh", this::reloadWithSelection);
         bindShortcut(rootPane, KeyStroke.getKeyStroke(KeyEvent.VK_F, InputEvent.CTRL_DOWN_MASK),
@@ -649,6 +656,20 @@ public final class MainFrame extends JFrame {
         }
     }
 
+    private void importNotifications() {
+        try {
+            ImportResult result = NotificationImportDialog.show(this, layer, currentUser);
+            if (result != null) {
+                Long selectTaskId = result.getCreatedTasks().isEmpty()
+                        ? null
+                        : result.getCreatedTasks().get(0).getId();
+                loadData(selectTaskId);
+            }
+        } catch (RuntimeException exception) {
+            alert("导入通知", "无法打开导入窗口：" + exception.getMessage());
+        }
+    }
+
     private void editSelectedTask() {
         Task task = selectedTask();
         if (task == null) {
@@ -756,7 +777,7 @@ public final class MainFrame extends JFrame {
         if (target == null) {
             return;
         }
-        if (!target.equals(selected) && target.exists()) {
+        if (UiSupport.needsOverwritePrompt(target)) {
             int choice = JOptionPane.showConfirmDialog(this,
                     "文件已存在：\n" + target.getAbsolutePath() + "\n是否覆盖？",
                     "确认覆盖", JOptionPane.YES_NO_OPTION);
