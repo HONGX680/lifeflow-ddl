@@ -8,7 +8,6 @@ import com.lifeflow.model.TaskPriority;
 import com.lifeflow.model.TaskStatus;
 import com.lifeflow.model.User;
 import com.lifeflow.model.UserRole;
-import com.lifeflow.reminder.DueReminder;
 import com.lifeflow.statistics.TaskStatistics;
 
 import javax.swing.AbstractAction;
@@ -28,7 +27,6 @@ import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.DefaultTableCellRenderer;
 import java.awt.BorderLayout;
@@ -58,9 +56,6 @@ import java.util.Objects;
  * 主窗口：任务列表、筛选、统计概览、提醒、导出以及任务/课程操作。
  */
 public final class MainFrame extends JFrame {
-    private static final int REMINDER_INTERVAL_MILLIS = 30_000;
-    private static final int REMINDER_INITIAL_DELAY_MILLIS = 3_000;
-
     private final DataLayer layer;
     private final User currentUser;
 
@@ -113,8 +108,6 @@ public final class MainFrame extends JFrame {
     private final Map<Long, String> userLabels = new HashMap<Long, String>();
     private final List<Task> allTasks = new ArrayList<Task>();
     private final List<Task> visibleTasks = new ArrayList<Task>();
-    private final Timer reminderTimer =
-            new Timer(REMINDER_INTERVAL_MILLIS, event -> checkDueReminders());
 
     private boolean updatingFilters;
 
@@ -132,8 +125,6 @@ public final class MainFrame extends JFrame {
         setContentPane(createRoot());
         installShortcuts();
         loadData(null);
-        reminderTimer.setInitialDelay(REMINDER_INITIAL_DELAY_MILLIS);
-        reminderTimer.start();
     }
 
     private void initFilters() {
@@ -779,40 +770,9 @@ public final class MainFrame extends JFrame {
         }
     }
 
-    private void checkDueReminders() {
-        try {
-            List<DueReminder> dueReminders =
-                    layer.reminderService().claimDue(LocalDateTime.now());
-            if (dueReminders.isEmpty()) {
-                return;
-            }
-            StringBuilder message = new StringBuilder("以下任务到了提醒时间：\n\n");
-            for (DueReminder item : dueReminders) {
-                Task task = item.getTask();
-                message.append("· ").append(task == null ? "任务" : task.getTitle());
-                if (task != null && task.getDueAt() != null) {
-                    message.append("（截止 ")
-                            .append(UiSupport.formatDateTime(task.getDueAt()))
-                            .append("）");
-                }
-                message.append('\n');
-            }
-            JOptionPane.showMessageDialog(this, message.toString(), "任务提醒",
-                    JOptionPane.INFORMATION_MESSAGE);
-        } catch (RuntimeException exception) {
-            statusLabel.setToolTipText("提醒检查失败：" + exception.getMessage());
-        }
-    }
-
     private void logout() {
         dispose();
         LoginFrame.open(layer);
-    }
-
-    @Override
-    public void dispose() {
-        reminderTimer.stop();
-        super.dispose();
     }
 
     private void alert(String title, String message) {

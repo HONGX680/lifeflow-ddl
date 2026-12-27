@@ -25,12 +25,27 @@ public final class TaskStatistics {
     private final Map<Long, Integer> assigneeCounts;
     private final int withoutCourse;
     private final int unassigned;
+    private final Map<Long, AssigneeStatistics> assigneeStatistics;
+    private final AssigneeStatistics unassignedStatistics;
 
     public TaskStatistics(int total, int pending, int completed, int overdue,
             int dueToday, int dueWithinSevenDays, int withoutDueDate,
             double completionRate, Map<TaskPriority, Integer> priorityCounts,
             Map<Long, Integer> courseCounts, Map<Long, Integer> assigneeCounts,
             int withoutCourse, int unassigned) {
+        this(total, pending, completed, overdue, dueToday, dueWithinSevenDays,
+                withoutDueDate, completionRate, priorityCounts, courseCounts,
+                assigneeCounts, withoutCourse, unassigned,
+                Collections.emptyMap(), new AssigneeStatistics(null, 0, 0, 0, 0));
+    }
+
+    public TaskStatistics(int total, int pending, int completed, int overdue,
+            int dueToday, int dueWithinSevenDays, int withoutDueDate,
+            double completionRate, Map<TaskPriority, Integer> priorityCounts,
+            Map<Long, Integer> courseCounts, Map<Long, Integer> assigneeCounts,
+            int withoutCourse, int unassigned,
+            Map<Long, AssigneeStatistics> assigneeStatistics,
+            AssigneeStatistics unassignedStatistics) {
         this.total = total;
         this.pending = pending;
         this.completed = completed;
@@ -53,6 +68,13 @@ public final class TaskStatistics {
                         new LinkedHashMap<Long, Integer>(assigneeCounts));
         this.withoutCourse = withoutCourse;
         this.unassigned = unassigned;
+        this.assigneeStatistics = assigneeStatistics == null
+                ? Collections.emptyMap()
+                : Collections.unmodifiableMap(
+                        new LinkedHashMap<Long, AssigneeStatistics>(assigneeStatistics));
+        this.unassignedStatistics = unassignedStatistics == null
+                ? new AssigneeStatistics(null, 0, 0, 0, 0)
+                : unassignedStatistics;
     }
 
     public int getTotal() {
@@ -106,5 +128,15 @@ public final class TaskStatistics {
 
     public int getUnassigned() {
         return unassigned;
+    }
+
+    /** 按负责人 ID 索引的负责人进度，未包含名下没有任务的负责人。 */
+    public Map<Long, AssigneeStatistics> getAssigneeStatistics() {
+        return assigneeStatistics;
+    }
+
+    /** 未分配负责人的任务进度。 */
+    public AssigneeStatistics getUnassignedStatistics() {
+        return unassignedStatistics;
     }
 }
