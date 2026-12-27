@@ -28,7 +28,8 @@ import java.util.Map;
  * 任务列表与统计快照的 CSV 导出服务。
  *
  * <p>CSV 使用 UTF-8 编码并写入 BOM，方便 Excel 直接打开中文内容。
- * 字段中的逗号、引号和换行会按 CSV 规则转义。</p>
+ * 字段中的逗号、引号和换行会按 CSV 规则转义；以 =、+、-、@ 开头的文本会加单引号前缀，
+ * 避免被电子表格识别为公式。</p>
  */
 public final class ExportService {
 
@@ -207,6 +208,9 @@ public final class ExportService {
 
     private static String escapeCsv(String value) {
         String text = value == null ? "" : value;
+        if (startsWithFormulaCharacter(text)) {
+            text = "'" + text;
+        }
         boolean needsQuotes = text.indexOf(',') >= 0
                 || text.indexOf('"') >= 0
                 || text.indexOf('\n') >= 0
@@ -215,6 +219,14 @@ public final class ExportService {
             return text;
         }
         return '"' + text.replace("\"", "\"\"") + '"';
+    }
+
+    private static boolean startsWithFormulaCharacter(String text) {
+        if (text.isEmpty()) {
+            return false;
+        }
+        char first = text.charAt(0);
+        return first == '=' || first == '+' || first == '-' || first == '@';
     }
 
     private static void writeCsv(Path target, String content) {

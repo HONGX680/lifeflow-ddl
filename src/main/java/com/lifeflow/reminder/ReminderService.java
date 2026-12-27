@@ -33,6 +33,12 @@ public final class ReminderService {
         this.taskRepository = taskRepository;
     }
 
+    /**
+     * 为待完成任务创建提醒。
+     *
+     * <p>同一任务、同一时间只允许一条待发送或已发送的提醒；若该时间已有已取消的提醒，
+     * 会复用并重新激活原记录。</p>
+     */
     public ServiceResult<Reminder> createReminder(long taskId, LocalDateTime remindAt) {
         try {
             if (taskId <= 0) {
@@ -41,21 +47,35 @@ public final class ReminderService {
             if (remindAt == null) {
                 throw new ValidationException("提醒时间不能为空");
             }
-            Reminder reminder = new Reminder(taskId, remindAt);
-            long id = database.inTransaction(connection -> {
+            Reminder reminder = database.inTransaction(connection -> {
                 Task task = taskRepository.findById(connection, taskId)
                         .orElseThrow(() -> new ValidationException("任务不存在"));
                 if (task.getStatus() != TaskStatus.PENDING) {
                     throw new ValidationException("任务已完成，不能设置提醒");
                 }
+                Reminder cancelled = null;
                 for (Reminder existing : reminderRepository.findByTask(connection, taskId)) {
-                    if (remindAt.equals(existing.getRemindAt())) {
-                        throw new ValidationException("该任务在此时间已有提醒");
+                    if (!remindAt.equals(existing.getRemindAt())) {
+                        continue;
                     }
+                    if ("cancelled".equals(existing.getStatus())) {
+                        cancelled = existing;
+                        continue;
+                    }
+                    throw new ValidationException("该任务在此时间已有提醒");
                 }
-                return reminderRepository.insert(connection, reminder);
+                if (cancelled != null) {
+                    if (!reminderRepository.reactivate(connection, cancelled.getId())) {
+                        throw new ValidationException("该任务的提醒状态已发生变化，请重试");
+                    }
+                    cancelled.setStatus("pending");
+                    cancelled.setSentAt(null);
+                    return cancelled;
+                }
+                Reminder created = new Reminder(taskId, remindAt);
+                created.setId(reminderRepository.insert(connection, created));
+                return created;
             });
-            reminder.setId(id);
             return ServiceResult.success(reminder);
         } catch (RuntimeException exception) {
             return ServiceResult.failure(exception.getMessage());
