@@ -8,6 +8,7 @@ import com.lifeflow.model.TaskPriority;
 import com.lifeflow.model.User;
 import com.lifeflow.model.UserRole;
 import com.lifeflow.reminder.DueReminder;
+import com.lifeflow.statistics.AssigneeStatistics;
 import com.lifeflow.statistics.TaskStatistics;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -21,6 +22,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MemberFourIntegrationTest {
@@ -113,6 +115,36 @@ class MemberFourIntegrationTest {
     }
 
     @Test
+    void cancelledReminderCanBeReactivatedAndOnlyPendingOrSentBlocks() {
+        DataLayer layer = DataLayer.open(tempDirectory.resolve("reminder-reactivate.db"));
+        Task task = success(layer.taskService().createTask(new Task(
+                "重新设置提醒", "", null, DUE, TaskPriority.MEDIUM, null)));
+        LocalDateTime remindAt = DUE.minusHours(1);
+
+        Reminder original =
+                success(layer.reminderService().createReminder(task.getId(), remindAt));
+        success(layer.reminderService().cancelReminder(original.getId()));
+
+        Reminder reactivated =
+                success(layer.reminderService().createReminder(task.getId(), remindAt));
+        assertEquals(original.getId(), reactivated.getId());
+        assertEquals("pending", reactivated.getStatus());
+        assertNull(reactivated.getSentAt());
+        assertEquals(1, layer.reminderService().listReminders(task.getId()).size());
+
+        ServiceResult<Reminder> duplicatePending =
+                layer.reminderService().createReminder(task.getId(), remindAt);
+        assertFalse(duplicatePending.isOk());
+        assertTrue(duplicatePending.getMessage().contains("已有提醒"));
+
+        assertEquals(1, layer.reminderService().claimDue(remindAt).size());
+        ServiceResult<Reminder> duplicateSent =
+                layer.reminderService().createReminder(task.getId(), remindAt);
+        assertFalse(duplicateSent.isOk());
+        assertTrue(duplicateSent.getMessage().contains("已有提醒"));
+    }
+
+    @Test
     void dueReminderForCompletedTaskIsCancelledInsteadOfNotified() {
         DataLayer layer = DataLayer.open(tempDirectory.resolve("reminder-completed.db"));
         Task task = success(layer.taskService().createTask(new Task(
@@ -169,6 +201,33 @@ class MemberFourIntegrationTest {
         assertEquals(2, statistics.getAssigneeCounts().get(alice.getId()));
         assertEquals(2, statistics.getAssigneeCounts().get(bob.getId()));
         assertEquals(1, statistics.getUnassigned());
+
+        assertEquals(2, statistics.getAssigneeStatistics().size());
+        AssigneeStatistics aliceStats =
+                statistics.getAssigneeStatistics().get(alice.getId());
+        assertNotNull(aliceStats);
+        assertEquals(2, aliceStats.getTotal());
+        assertEquals(2, aliceStats.getPending());
+        assertEquals(0, aliceStats.getCompleted());
+        assertEquals(1, aliceStats.getOverdue());
+        assertEquals(0.0, aliceStats.getCompletionRate(), 0.001);
+
+        AssigneeStatistics bobStats = statistics.getAssigneeStatistics().get(bob.getId());
+        assertNotNull(bobStats);
+        assertEquals(2, bobStats.getTotal());
+        assertEquals(1, bobStats.getPending());
+        assertEquals(1, bobStats.getCompleted());
+        assertEquals(0, bobStats.getOverdue());
+        assertEquals(50.0, bobStats.getCompletionRate(), 0.001);
+
+        AssigneeStatistics unassignedStats = statistics.getUnassignedStatistics();
+        assertNotNull(unassignedStats);
+        assertNull(unassignedStats.getAssigneeId());
+        assertEquals(1, unassignedStats.getTotal());
+        assertEquals(1, unassignedStats.getPending());
+        assertEquals(0, unassignedStats.getCompleted());
+        assertEquals(0, unassignedStats.getOverdue());
+        assertEquals(0.0, unassignedStats.getCompletionRate(), 0.001);
     }
 
     @Test
@@ -190,6 +249,8 @@ class MemberFourIntegrationTest {
         assertEquals(0, statistics.getPriorityCounts().get(TaskPriority.LOW));
         assertTrue(statistics.getCourseCounts().isEmpty());
         assertTrue(statistics.getAssigneeCounts().isEmpty());
+        assertTrue(statistics.getAssigneeStatistics().isEmpty());
+        assertEquals(0, statistics.getUnassignedStatistics().getTotal());
         assertEquals(0, statistics.getWithoutCourse());
         assertEquals(0, statistics.getUnassigned());
     }
@@ -264,6 +325,45 @@ class MemberFourIntegrationTest {
         assertTrue(currentResult.isOk(), currentResult.getMessage());
         String currentCsv = Files.readString(currentFile, StandardCharsets.UTF_8);
         assertTrue(currentCsv.contains("概览,全部任务,2\r\n"));
+    }
+
+    @Test
+    void taskExportProtectsFormulaCharactersAndKeepsCsvEscaping() throws Exception {
+        DataLayer layer = DataLayer.open(tempDirectory.resolve("export-formula.db"));
+        User user = success(layer.authService().createUser(
+                "formula04", "secret123", "+公式成员", UserRole.MEMBER));
+        Course course = success(
+                layer.courseService().createCourse("公式课程", "=F01"));
+        Task equal = success(layer.taskService().createTask(new Task(
+                "=SUM(A1,B1)", "=1,2\n第二行", course.getId(), DUE,
+                TaskPriority.MEDIUM, user.getId())));
+        Task plus = success(layer.taskService().createTask(new Task(
+                "+标题", "+内容", course.getId(), DUE, TaskPriority.MEDIUM,
+                user.getId())));
+        Task minus = success(layer.taskService().createTask(new Task(
+                "-标题", "-内容", course.getId(), DUE, TaskPriority.MEDIUM,
+                user.getId())));
+        Task at = success(layer.taskService().createTask(new Task(
+                "@标题", "@内容", course.getId(), DUE, TaskPriority.MEDIUM,
+                user.getId())));
+
+        Path target = tempDirectory.resolve("exports/formula.csv");
+        ServiceResult<Path> result = layer.exportService()
+                .exportTasks(target, List.of(equal, plus, minus, at));
+        assertTrue(result.isOk(), result.getMessage());
+        String csv = Files.readString(target, StandardCharsets.UTF_8);
+
+        assertTrue(csv.startsWith("\uFEFF"));
+        assertTrue(csv.contains("\"'=SUM(A1,B1)\""));
+        assertTrue(csv.contains("\"'=1,2\n第二行\""));
+        assertTrue(csv.contains("'+标题"));
+        assertTrue(csv.contains("'+内容"));
+        assertTrue(csv.contains("'-标题"));
+        assertTrue(csv.contains("'-内容"));
+        assertTrue(csv.contains("'@标题"));
+        assertTrue(csv.contains("'@内容"));
+        assertTrue(csv.contains("'=F01 · 公式课程"));
+        assertTrue(csv.contains("'+公式成员"));
     }
 
     @Test

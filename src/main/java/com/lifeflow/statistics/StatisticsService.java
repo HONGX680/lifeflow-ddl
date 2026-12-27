@@ -48,7 +48,6 @@ public final class StatisticsService {
         int dueWithinSevenDays = 0;
         int withoutDueDate = 0;
         int withoutCourse = 0;
-        int unassigned = 0;
 
         Map<TaskPriority, Integer> priorityCounts = new EnumMap<TaskPriority, Integer>(
                 TaskPriority.class);
@@ -56,7 +55,8 @@ public final class StatisticsService {
             priorityCounts.put(priority, 0);
         }
         Map<Long, Integer> courseCounts = new TreeMap<Long, Integer>();
-        Map<Long, Integer> assigneeCounts = new TreeMap<Long, Integer>();
+        Map<Long, Bucket> assigneeBuckets = new TreeMap<Long, Bucket>();
+        Bucket unassignedBucket = new Bucket();
 
         LocalDate today = now.toLocalDate();
         LocalDateTime horizon = now.plusDays(7);
@@ -76,13 +76,16 @@ public final class StatisticsService {
                 } else {
                     courseCounts.merge(task.getCourseId(), 1, Integer::sum);
                 }
-                if (task.getAssigneeId() == null) {
-                    unassigned++;
-                } else {
-                    assigneeCounts.merge(task.getAssigneeId(), 1, Integer::sum);
-                }
 
                 LocalDateTime dueAt = task.getDueAt();
+                boolean isOverdue = !isCompleted && dueAt != null && dueAt.isBefore(now);
+                if (task.getAssigneeId() == null) {
+                    unassignedBucket.add(isCompleted, isOverdue);
+                } else {
+                    assigneeBuckets.computeIfAbsent(
+                            task.getAssigneeId(), id -> new Bucket())
+                            .add(isCompleted, isOverdue);
+                }
                 if (dueAt == null) {
                     withoutDueDate++;
                     continue;
@@ -90,7 +93,7 @@ public final class StatisticsService {
                 if (isCompleted) {
                     continue;
                 }
-                if (dueAt.isBefore(now)) {
+                if (isOverdue) {
                     overdue++;
                 }
                 if (dueAt.toLocalDate().equals(today)) {
@@ -102,12 +105,44 @@ public final class StatisticsService {
             }
         }
 
-        double completionRate = total == 0
-                ? 0.0
-                : Math.round(completed * 1000.0 / total) / 10.0;
+        Map<Long, Integer> assigneeCounts = new TreeMap<Long, Integer>();
+        Map<Long, AssigneeStatistics> assigneeStatistics =
+                new TreeMap<Long, AssigneeStatistics>();
+        for (Map.Entry<Long, Bucket> entry : assigneeBuckets.entrySet()) {
+            Bucket bucket = entry.getValue();
+            assigneeCounts.put(entry.getKey(), bucket.total);
+            assigneeStatistics.put(entry.getKey(), bucket.toStatistics(entry.getKey()));
+        }
+        int unassigned = unassignedBucket.total;
+        double completionRate = AssigneeStatistics.completionRate(completed, total);
         return new TaskStatistics(
                 total, pending, completed, overdue, dueToday, dueWithinSevenDays,
                 withoutDueDate, completionRate, priorityCounts, courseCounts,
-                assigneeCounts, withoutCourse, unassigned);
+                assigneeCounts, withoutCourse, unassigned,
+                assigneeStatistics, unassignedBucket.toStatistics(null));
+    }
+
+    private static final class Bucket {
+        private int total;
+        private int pending;
+        private int completed;
+        private int overdue;
+
+        private void add(boolean isCompleted, boolean isOverdue) {
+            total++;
+            if (isCompleted) {
+                completed++;
+            } else {
+                pending++;
+            }
+            if (isOverdue) {
+                overdue++;
+            }
+        }
+
+        private AssigneeStatistics toStatistics(Long assigneeId) {
+            return new AssigneeStatistics(
+                    assigneeId, total, pending, completed, overdue);
+        }
     }
 }

@@ -91,6 +91,16 @@ public final class JdbcReminderRepository implements ReminderRepository {
         }
     }
 
+    @Override
+    public boolean reactivate(Connection connection, long id) throws SQLException {
+        String sql = "UPDATE reminders SET status = 'pending', sent_at = NULL "
+                + "WHERE id = ? AND status = 'cancelled'";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, id);
+            return statement.executeUpdate() == 1;
+        }
+    }
+
     private static Reminder map(ResultSet resultSet) throws SQLException {
         Reminder reminder = new Reminder();
         reminder.setId(resultSet.getLong("id"));
