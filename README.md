@@ -2,7 +2,7 @@
 
 LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管理系统。
 
-当前仓库已完成项目基础工程、成员 1 的数据层、成员 2 的 Swing 桌面界面、成员 3 的解析与消息导入，以及成员 4 的提醒、统计与导出模块。
+当前仓库已完成项目基础工程、成员 1 的数据层、成员 2 的 Swing 桌面界面、成员 3 的解析、消息导入与本机 HTTP 通知接口，以及成员 4 的提醒、统计与导出模块。
 
 ## 技术栈
 
@@ -12,6 +12,7 @@ LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管�
 - JUnit 5
 - JDBC 事务
 - PBKDF2-SHA256 密码哈希
+- JDK HttpServer / HttpClient（本机通知接口）
 
 ## 当前已完成
 
@@ -44,12 +45,13 @@ LifeFlow DDL 是一个面向课程小组的 Java 截止日期与协作任务管�
 - 中文日期/时刻解析：支持 ISO 日期、中文年月日、今天/明天/后天、周/星期/礼拜、HH:mm、X 点半、上午/下午/晚上等表达。
 - 通知拆分与任务草稿：支持多条任务、共享截止时间、列表和分段，并给歧义内容附上核对提示。
 - 通知内容 SHA-256 去重与消息导入：在一个事务中写入来源消息和任务，跳过重复任务，支持课程、负责人和优先级默认值。
+- 本机 HTTP 通知接口：只监听 `127.0.0.1` 的 `POST /api/notifications`，接收 UTF-8 通知文本，复用消息导入、去重并记录 `http` 来源，返回 JSON 结果和明确的状态码。
 - 成员 4 的提醒、统计与导出：
   - 提醒创建、查询、取消和到期认领；已完成任务的到期提醒自动取消。
   - 主界面“提醒”入口，以及 30 秒轮询并在到期时弹出通知。
   - 统计概览：全部/待完成/已完成/已逾期/今日到期/7天内到期/完成率/未设置截止，并可按状态、优先级、课程和负责人查看明细。
   - 主界面“统计”和“导出”入口；任务列表和统计快照可导出为带 BOM 的 UTF-8 CSV。
-- 数据层、界面逻辑、解析器、消息导入、提醒、统计和导出的自动化测试。
+- 数据层、界面逻辑、解析器、消息导入、本机 HTTP 接口、提醒、统计和导出的自动化测试。
 
 ## 开发环境
 
@@ -70,7 +72,7 @@ Linux 或 macOS：
 预期结果：
 
 ```text
-Tests run: 105, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 120, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -165,6 +167,103 @@ ServiceResult<ImportResult> imported =
 - 导入任务的 `source_type` 取自 `ImportOptions` 的 `MessageSource`，默认是 `text_import`。
 - 课程、负责人可以留空；留空时不关联，指定时会在事务中校验存在性。
 
+### 本机 HTTP 通知接口（第二轮）
+
+成员 3 新增 `com.lifeflow.notification.NotificationHttpServer`。它使用 JDK 自带的 `HttpServer`，只绑定 IPv4 回环地址 `127.0.0.1`，不部署外部服务器，也不引入 Spring Boot、Tomcat 或额外的 JSON 依赖。接口把收到的 UTF-8 通知原文交给 `NotificationImportService`，并以 `MessageSource.HTTP` 导入：来源消息的 `source` 和新建任务的 `source_type` 都是 `http`，课程和负责人留空，优先级使用默认的 `medium`。
+
+接口由调用方显式启动。本分支只提供组件，不在 `LifeFlowApp` 中自动启动；程序启动、退出登录和退出时的接线由成员 1 负责：
+
+```java
+NotificationHttpServer server = new NotificationHttpServer(
+        layer.notificationImportService(), NotificationHttpServer.DEFAULT_PORT);
+server.start();
+try {
+    System.out.println("通知接口：" + server.getEndpoint());
+    // 程序运行期间接受本机 HTTP 通知
+} finally {
+    server.stop();
+}
+```
+
+- 默认端口是 `NotificationHttpServer.DEFAULT_PORT`（8765）；端口被占用或无法绑定时，`start()` 抛出 `IOException`。
+- `start()`、`stop()`、`close()` 线程安全且可以重复调用；`stop()` 后原监听端口立即关闭，之后可以再次 `start()`。
+- `stop()` 会终止单个后台工作线程；接口关闭后再连接原端口会失败。请求由该工作线程串行导入，避免并发写 SQLite 的锁冲突。
+- 传入端口 `0` 可让系统分配空闲端口，适合测试；启动后通过 `getPort()`、`getEndpoint()` 或 `getAddress()` 获取实际地址。
+
+接口契约：
+
+- 方法与路径：仅 `POST /api/notifications`。
+- 请求体：直接发送通知原文（不是 JSON 包装），按 UTF-8 严格解码；上限 64 KiB。
+- 请求头：推荐 `Content-Type: text/plain; charset=utf-8`；缺少 `Content-Type` 时按 UTF-8 文本处理，其他媒体类型或非 UTF-8 字符集返回 415。
+- 响应：`Content-Type: application/json; charset=utf-8`。
+
+本地调用示例（先按上面的代码启动接口；`notice.txt` 需保存为无 BOM 的 UTF-8 文件）：
+
+```powershell
+curl.exe -i -X POST "http://127.0.0.1:8765/api/notifications" `
+  -H "Content-Type: text/plain; charset=utf-8" `
+  --data-binary "@notice.txt"
+```
+
+也可以直接在 PowerShell 中发送 UTF-8 字节：
+
+```powershell
+$body = [System.Text.Encoding]::UTF8.GetBytes(
+    "请提交实验报告。`n截止时间为 2026 年 12 月 30 日下午 5 点。")
+Invoke-RestMethod -Uri "http://127.0.0.1:8765/api/notifications" `
+  -Method Post -ContentType "text/plain; charset=utf-8" -Body $body
+```
+
+成功导入返回 `201 Created`，`importedCount` 是本次新建的任务数：
+
+```json
+{
+  "ok": true,
+  "messageId": 1,
+  "source": "http",
+  "importedCount": 1,
+  "createdTasks": [
+    {
+      "id": 1,
+      "title": "提交实验报告",
+      "dueAt": "2026-12-30T17:00",
+      "priority": "medium",
+      "status": "pending",
+      "sourceType": "http"
+    }
+  ],
+  "warnings": []
+}
+```
+
+`createdTasks[].dueAt` 在通知没有截止时间时为 `null`。同一通知里如果只有部分任务因已存在而被跳过，仍返回 201 和实际新建的任务，`importedCount` 只统计新建任务，被跳过的任务写入 `warnings`，例如 `任务已存在，已跳过：提交实验报告`。
+
+失败时返回统一结构，`error` 是稳定的错误代码，`message` 是可直接展示的中文说明：
+
+```json
+{
+  "ok": false,
+  "error": "duplicate_notification",
+  "message": "该通知内容已经导入过"
+}
+```
+
+| 状态码 | `error` | 含义 |
+| --- | --- | --- |
+| 201 | — | 成功导入至少一条新任务 |
+| 400 | `empty_notification` | 请求体为空或只有空白 |
+| 400 | `invalid_utf8` | 请求体不是合法的 UTF-8 |
+| 404 | `not_found` | 路径不是 `/api/notifications` |
+| 405 | `method_not_allowed` | 方法不是 POST，响应带 `Allow: POST` |
+| 409 | `duplicate_notification` | 同一规范化通知已经导入过 |
+| 409 | `no_new_tasks` | 通知是新的，但解析出的任务均已存在，未保存来源消息 |
+| 413 | `payload_too_large` | 请求体超过 64 KiB |
+| 415 | `unsupported_media_type` | 媒体类型不是 `text/plain` 或字符集不是 UTF-8 |
+| 422 | `invalid_notification` | 无法解析出任务、存在歧义或导入校验失败，`message` 给出具体原因 |
+| 500 | `internal_error` | 处理请求时发生未预期异常 |
+
+接口只绑定 `127.0.0.1`，不监听 `0.0.0.0` 或局域网地址，其他电脑不能访问。对应的 `HttpClient` 端到端测试位于 `src/test/java/com/lifeflow/notification/NotificationHttpServerTest.java`，覆盖正常导入、重复请求、部分重复、非法输入、错误方法、仅回环监听、重复启停、停止后拒绝连接和并发重复请求。
+
 ## 成员 4 模块：提醒、统计与导出
 
 `DataLayer` 已经装配了提醒、统计和导出服务：
@@ -228,7 +327,7 @@ src/main/java/com/lifeflow/
   dao/          Repository 接口与 JDBC 实现
   export/       任务与统计 CSV 导出
   parser/       任务草稿模型与中文日期/通知解析
-  notification/ 消息哈希与通知导入服务
+  notification/ 消息哈希、通知导入服务与本机 HTTP 接口
   reminder/     提醒服务与到期认领
   statistics/   任务统计快照
   service/      登录、课程和任务业务服务
@@ -240,6 +339,7 @@ src/test/java/com/lifeflow/
   ui/UiSupportTest.java
   MemberThreeIntegrationTest.java
   notification/MessageHashTest.java
+  notification/NotificationHttpServerTest.java
   parser/MessageParserTest.java
   parser/TaskDraftTest.java
 ```
@@ -261,7 +361,7 @@ src/test/java/com/lifeflow/
 其他成员：
 
 - 成员 2 已完成基于 Service 接口的 Swing 页面，源码位于 `ui/`。
-- 成员 3 已完成 `parser/` 和 `notification/` 的解析与消息导入。
+- 成员 3 已完成 `parser/` 和 `notification/` 的解析、消息导入与本机 HTTP 通知接口。
 - 成员 4 已完成 `reminder/`、`statistics/`、`export/` 的提醒、统计和导出。
 
 修改数据库字段时，应先更新 `db/schema.sql`、模型、Repository 和测试。
